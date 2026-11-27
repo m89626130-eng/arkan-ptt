@@ -10,8 +10,9 @@ h1{margin:0;color:#d6aa45;font-size:24px;letter-spacing:1px}header small{color:#
 main{padding:16px;max-width:520px;margin:auto}.row{display:flex;justify-content:space-between;align-items:center;gap:10px}
 .card{background:#17181b;border:1px solid #5a4824;border-radius:16px;padding:15px;margin:12px 0}
 .pill{color:#75d69a;font-size:13px}.channel{background:#24211a;color:#fff;border:1px solid #92712d;border-radius:9px;padding:9px}
-.ptt{display:block;margin:25px auto;width:210px;height:210px;border-radius:50%;border:8px solid #6d5523;background:linear-gradient(145deg,#e3bd62,#8f681d);color:#111;font-size:25px;font-weight:bold;box-shadow:0 0 28px #c99b3555}
-.ptt:active{background:#f0cb72;transform:scale(.97)}.hint{text-align:center;color:#aaa}
+.ptt{display:block;margin:22px auto;width:min(78vw,300px);aspect-ratio:1/1;padding:0;overflow:hidden;border-radius:50%;border:5px solid #d6aa45;background:#090a0c;box-shadow:0 0 30px #d6aa4566;touch-action:none}
+.ptt img{display:block;width:100%;height:100%;object-fit:cover;border-radius:50%}
+.ptt:active{transform:scale(.97);box-shadow:0 0 38px #e6bb55aa}.hint{text-align:center;color:#aaa}
 .friend{display:flex;align-items:center;justify-content:space-between;padding:10px 0;border-bottom:1px solid #333}.avatar{background:#333;border-radius:50%;padding:10px;margin-left:10px}
 button{cursor:pointer}.emergency{width:100%;background:#9b7628;color:#fff;border:0;border-radius:10px;padding:14px;font-size:16px}
 .muted{color:#aaa;font-size:13px}.gold{color:#d6aa45}
@@ -22,18 +23,18 @@ button{cursor:pointer}.emergency{width:100%;background:#9b7628;color:#fff;border
 <div class="row card"><div><b>حالة الاتصال</b><div class="pill" id="status">● جاهز - وضع تجريبي</div></div>
 <select class="channel" id="channel"><option>CH-01</option><option>CH-02</option><option>CH-03</option><option>CH-04</option></select></div>
 <div class="card" style="text-align:center"><div class="gold">المتحدث الحالي</div><h2 id="speaker">لا يوجد متحدث</h2>
-<button class="ptt" id="ptt">اضغط<br>للتحدث</button><div class="hint" id="hint">اضغط باستمرار أثناء الإرسال</div></div>
+<button class="ptt" id="ptt" aria-label="اضغط باستمرار للتحدث"><img src="ptt-radio.jpg" alt="ARKAN PTT - اضغط للتحدث"></button><div class="hint" id="hint">اضغط باستمرار أثناء الإرسال</div></div>
 <div class="card"><div class="row"><b>الأصدقاء</b><span class="muted">قائمة تجريبية</span></div>
 <div class="friend"><span><span class="avatar">👤</span>أحمد</span><span class="pill">● متصل محلياً*</span></div>
 <div class="friend"><span><span class="avatar">👤</span>علي</span><span class="muted">○ غير متصل</span></div>
 <div class="friend"><span><span class="avatar">👤</span>حسن</span><span class="muted">○ غير متصل</span></div></div>
 <button class="emergency" id="alert">⚠ إرسال نداء طوارئ (تجريبي)</button>
 <div class="card row"><span>قوة الإشارة</span><span class="gold">— — —</span></div>
-<div class="muted" style="text-align:center;padding:12px">* الواجهة الحالية نموذج أولي فقط. الإرسال الصوتي والربط بوحدة الراديو لم يُفعّلا بعد.</div>
+<div class="muted" style="text-align:center;padding:12px">* صورة الجهاز هي زر التحدث. بث الصوت الحقيقي يحتاج وحدة راديو متوافقة وربطها واختبارها؛ هذا الإصدار لا يبث صوتاً بعد.</div>
 </main>
 <script>
 const p=document.getElementById('ptt'),s=document.getElementById('speaker'),h=document.getElementById('hint');
-function start(){s.textContent='أنت تتحدث';h.textContent='وضع عرض تجريبي — لا يتم بث صوت';}
+function start(){s.textContent='أنت تتحدث';h.textContent='زر تجريبي — بث الصوت غير مفعّل';}
 function stop(){s.textContent='لا يوجد متحدث';h.textContent='اضغط باستمرار أثناء الإرسال';}
 p.addEventListener('pointerdown',e=>{e.preventDefault();start()});
 ['pointerup','pointerleave','pointercancel'].forEach(x=>p.addEventListener(x,stop));
