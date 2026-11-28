@@ -14,7 +14,7 @@ button{cursor:pointer}.action{background:#292317;color:#e5bd63;border:1px solid 
 </style></head><body>
 <header><h1>ARKAN PTT</h1><small>اتصال مباشر بين الهواتف دون إنترنت</small></header><main>
 <div class="row card"><div><b>حالة الاتصال</b><div class="pill" id="status">● غير متصل</div></div><select class="channel" id="channel"><option>القناة 01</option><option>القناة 02</option><option>القناة 03</option></select></div>
-<div class="card"><b>الاتصال بالهواتف القريبة</b><button class="action" onclick="AndroidPTT.discover()">🔎 البحث عن الهواتف القريبة</button><div id="peers" class="muted">لم يتم البحث بعد</div></div>
+<div class="card"><b>الاتصال بالهواتف القريبة</b><button class="action" onclick="AndroidPTT.host()">📡 تشغيل وضع استقبال الاتصال على هذا الهاتف</button><button class="action" onclick="AndroidPTT.discover()">🔎 البحث عن الهواتف القريبة</button><div id="peers" class="muted">لم يتم البحث بعد</div></div>
 <div class="card" style="text-align:center"><div class="pill">المتحدث الحالي</div><h2 id="speaker">لا يوجد متحدث</h2>
 <button class="ptt" id="ptt">اضغط للتحدث</button><div class="hint" id="hint">اضغط باستمرار ثم اترك الزر عند الانتهاء</div></div>
 <div class="card"><b>الأصدقاء</b><div class="friend"><span>قائمة الأجهزة القريبة</span><span class="muted">تظهر بعد البحث</span></div></div>
@@ -26,7 +26,7 @@ function renderPeers(list){const box=document.getElementById('peers');box.innerH
 list.forEach((p,i)=>{const row=document.createElement('div');row.className='friend';const name=document.createElement('span');name.textContent=p.name+' — '+p.status;const btn=document.createElement('button');btn.className='action';btn.style.width='auto';btn.dataset.peerIndex=i;btn.textContent='اتصال';btn.onclick=()=>AndroidPTT.connect(i);row.append(name,btn);box.appendChild(row)})}
 function setPeerButton(i,label,disabled){const b=document.querySelector('[data-peer-index="'+i+'"]');if(b){b.textContent=label;b.disabled=disabled;b.style.opacity=disabled?'.65':'1'}}
 function resetPeerButtons(){document.querySelectorAll('[data-peer-index]').forEach(b=>{b.textContent='اتصال';b.disabled=false;b.style.opacity='1'})}
-function setConnectionState(connected){document.querySelectorAll('[data-peer-index]').forEach(b=>{b.textContent=connected?'متصل':'اتصال';b.disabled=connected;b.style.opacity=connected?'.65':'1'});if(connected){speaker.textContent='لا يوجد متحدث';hint.textContent='الاتصال جاهز — اضغط باستمرار للتحدث'}}
+function setHostMode(active){if(active)setAppStatus("هذا الهاتف مضيف وجاهز — ابحث عنه من الهاتف الثاني");}\nfunction setConnectionState(connected){document.querySelectorAll('[data-peer-index]').forEach(b=>{b.textContent=connected?'متصل':'اتصال';b.disabled=connected;b.style.opacity=connected?'.65':'1'});if(connected){speaker.textContent='لا يوجد متحدث';hint.textContent='الاتصال جاهز — اضغط باستمرار للتحدث'}}
 const p=document.getElementById('ptt'),speaker=document.getElementById('speaker'),hint=document.getElementById('hint');
 function down(e){e.preventDefault();if(!AndroidPTT.isConnected()){setAppStatus('الهاتفان غير مؤكدين صوتياً بعد — انتظر اكتمال الاقتران');hint.textContent='لا تضغط للتحدث قبل ظهور قناة الصوت جاهزة';return}speaker.textContent='أنت تتحدث';hint.textContent='الإرسال الصوتي نشط';AndroidPTT.startTalk()}
 function up(){speaker.textContent='لا يوجد متحدث';hint.textContent='اضغط باستمرار ثم اترك الزر عند الانتهاء';AndroidPTT.stopTalk()}
