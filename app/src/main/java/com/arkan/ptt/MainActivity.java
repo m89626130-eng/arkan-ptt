@@ -116,6 +116,24 @@ public class MainActivity extends Activity {
 
     private void createHostGroup() {
         if (manager == null) { setStatus("هذا الهاتف لا يدعم Wi-Fi Direct"); return; }
+        setStatus("جارٍ تنظيف اتصال Wi-Fi Direct السابق...");
+        // Clear any stale P2P group left by an earlier attempt before creating a new host group.
+        try {
+            manager.removeGroup(channel, new WifiP2pManager.ActionListener() {
+                public void onSuccess() {
+                    new Handler(getMainLooper()).postDelayed(() -> createHostGroupAttempt(0), 900);
+                }
+                public void onFailure(int reason) {
+                    // No existing group is normal; BUSY may mean the framework needs a short pause.
+                    new Handler(getMainLooper()).postDelayed(() -> createHostGroupAttempt(0), reason == WifiP2pManager.BUSY ? 1400 : 500);
+                }
+            });
+        } catch (SecurityException e) {
+            setStatus("اسمح بصلاحية الأجهزة القريبة أولاً");
+        }
+    }
+
+    private void createHostGroupAttempt(int attempt) {
         try {
             manager.createGroup(channel, new WifiP2pManager.ActionListener() {
                 public void onSuccess() {
@@ -123,10 +141,19 @@ public class MainActivity extends Activity {
                     runJs("setHostMode(true)");
                 }
                 public void onFailure(int reason) {
-                    setStatus("تعذر فتح وضع استقبال الاتصال (رمز " + reason + "). افصل مجموعة Wi-Fi Direct القديمة ثم أعد المحاولة");
+                    if (reason == WifiP2pManager.BUSY && attempt < 2) {
+                        setStatus("نظام Wi-Fi Direct مشغول — إعادة المحاولة تلقائياً...");
+                        new Handler(getMainLooper()).postDelayed(() -> createHostGroupAttempt(attempt + 1), 1400);
+                    } else {
+                        String detail = reason == WifiP2pManager.BUSY ? "النظام مشغول بعد تنظيف الاتصال القديم" :
+                            reason == WifiP2pManager.P2P_UNSUPPORTED ? "الجهاز لا يدعم Wi-Fi Direct" : "خطأ داخلي";
+                        setStatus("تعذر فتح وضع استقبال الاتصال: " + detail + " (رمز " + reason + ")");
+                    }
                 }
             });
-        } catch (SecurityException e) { setStatus("اسمح بصلاحية الأجهزة القريبة أولاً"); }
+        } catch (SecurityException e) {
+            setStatus("اسمح بصلاحية الأجهزة القريبة أولاً");
+        }
     }
 
     private void loadPeers() {
