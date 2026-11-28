@@ -64,7 +64,7 @@ public class MainActivity extends Activity {
                                 groupOwner = InetAddress.getByName(info.groupOwnerAddress.getHostAddress());
                                 boolean audioReady = startNetwork();
                                 if (audioReady) {
-                                    setStatus(isOwner ? "اتصال الهاتفين قائم — بانتظار تأكيد قناة الصوت" : "اتصال الهاتفين قائم — جارٍ تأكيد قناة الصوت");
+                                    setStatus(isOwner ? "اتصال Wi-Fi Direct قائم — المضيف ينتظر طلب قناة الصوت" : "اتصال Wi-Fi Direct قائم — جارٍ إرسال طلب قناة الصوت");
                                     runJs("setConnectionState(false)");
                                 } else {
                                     setStatus("اتصل الهاتفان لكن قناة الصوت لم تبدأ — افصل وأعد الاتصال");
@@ -216,21 +216,18 @@ public class MainActivity extends Activity {
 
     private Network findP2pNetwork() {
         if (connectivity == null || groupOwner == null) return null;
-        Network fallback = null;
+        // Never fall back to the phone's ordinary Wi-Fi/mobile network. PTT packets
+        // must travel over the dedicated Wi-Fi Direct P2P interface.
         for (Network n : connectivity.getAllNetworks()) {
             LinkProperties lp = connectivity.getLinkProperties(n);
             if (lp == null) continue;
-            boolean routeMatch = false;
+            String iface = lp.getInterfaceName();
+            if (iface == null || !iface.toLowerCase(Locale.US).contains("p2p")) continue;
             for (RouteInfo route : lp.getRoutes()) {
-                if (route.matches(groupOwner)) { routeMatch = true; break; }
-            }
-            if (routeMatch) {
-                String iface = lp.getInterfaceName();
-                if (iface != null && iface.toLowerCase(Locale.US).contains("p2p")) return n;
-                if (fallback == null) fallback = n;
+                if (route.matches(groupOwner)) return n;
             }
         }
-        return fallback;
+        return null;
     }
 
     private synchronized boolean startNetwork() {
@@ -298,13 +295,13 @@ public class MainActivity extends Activity {
                 DatagramSocket joinSocket = audioSocket;
                 InetAddress owner = groupOwner;
                 Thread joinThread = new Thread(() -> {
-                    for (int attempt = 0; attempt < 10 && !peerReady && joinSocket != null && !joinSocket.isClosed(); attempt++) {
+                    for (int attempt = 0; attempt < 40 && !peerReady && joinSocket != null && !joinSocket.isClosed(); attempt++) {
                         try {
                             joinSocket.send(new DatagramPacket(JOIN, JOIN.length, owner, PORT));
-                            Thread.sleep(700);
+                            Thread.sleep(1000);
                         } catch (Exception ignored) { break; }
                     }
-                    if (!peerReady) { setStatus("فشل تأكيد قناة الصوت: لم يصل رد الهاتف المضيف على UDP 8988 — افصل وأعد الاقتران"); runJs("setConnectionState(false)"); }
+                    if (!peerReady) { setStatus("تعذر تأكيد قناة الصوت: لم يصل رد المضيف عبر شبكة Wi-Fi Direct. أعد البحث والاتصال"); runJs("setConnectionState(false)"); }
                 }, "PTT-JOIN");
                 joinThread.start();
             }
