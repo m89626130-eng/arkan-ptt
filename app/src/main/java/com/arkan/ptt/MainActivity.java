@@ -64,8 +64,8 @@ public class MainActivity extends Activity {
                                 groupOwner = InetAddress.getByName(info.groupOwnerAddress.getHostAddress());
                                 boolean audioReady = startNetwork();
                                 if (audioReady) {
-                                    setStatus(isOwner ? "اتصال Wi-Fi Direct قائم — بانتظار الهاتف الآخر" : "اتصال Wi-Fi Direct قائم — جارٍ تأكيد قناة الصوت");
-                                    runJs("setConnectionState(true)");
+                                    setStatus(isOwner ? "اتصال الهاتفين قائم — بانتظار تأكيد قناة الصوت" : "اتصال الهاتفين قائم — جارٍ تأكيد قناة الصوت");
+                                    runJs("setConnectionState(false)");
                                 } else {
                                     setStatus("اتصل الهاتفان لكن قناة الصوت لم تبدأ — افصل وأعد الاتصال");
                                     runJs("setConnectionState(false)");
@@ -182,7 +182,7 @@ public class MainActivity extends Activity {
 
     private synchronized boolean startNetwork() {
         if (audioSocket != null && !audioSocket.isClosed()) return true;
-        peerReady = isOwner;
+        peerReady = false;
         try {
             p2pNetwork = findP2pNetwork();
             if (p2pNetwork == null) throw new IllegalStateException("Wi-Fi Direct network route is not available");
@@ -213,6 +213,7 @@ public class MainActivity extends Activity {
                         if (packet.getLength() == ACK.length && packet.getData()[0]=='A' && packet.getData()[1]=='C' && packet.getData()[2]=='K' && packet.getData()[3]=='!') {
                             peerReady = true;
                             setStatus("قناة الصوت جاهزة — الهاتف الآخر أكد الاتصال");
+                            runJs("setConnectionState(true)");
                             continue;
                         }
                         if (isOwner) {
@@ -221,6 +222,7 @@ public class MainActivity extends Activity {
                                 peerReady = true;
                                 audioSocket.send(new DatagramPacket(ACK, ACK.length, source));
                                 setStatus("قناة الصوت جاهزة — تم ربط هاتف صديق");
+                                runJs("setConnectionState(true)");
                                 continue;
                             }
                             if (!clients.contains(source)) clients.add(source);
@@ -249,7 +251,7 @@ public class MainActivity extends Activity {
                             Thread.sleep(700);
                         } catch (Exception ignored) { break; }
                     }
-                    if (!peerReady) setStatus("لم يصل تأكيد قناة الصوت من الهاتف الآخر — أعد الاقتران");
+                    if (!peerReady) { setStatus("فشل تأكيد قناة الصوت: لم يصل رد الهاتف المضيف على UDP 8988 — افصل وأعد الاقتران"); runJs("setConnectionState(false)"); }
                 }, "PTT-JOIN");
                 joinThread.start();
             }
@@ -330,6 +332,6 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void connect(int i) { runOnUiThread(() -> MainActivity.this.connect(i)); }
         @JavascriptInterface public void startTalk() { runOnUiThread(() -> MainActivity.this.startTalk()); }
         @JavascriptInterface public void stopTalk() { runOnUiThread(() -> MainActivity.this.stopTalk()); }
-        @JavascriptInterface public boolean isConnected() { return audioSocket != null && !audioSocket.isClosed(); }
+        @JavascriptInterface public boolean isConnected() { return audioSocket != null && !audioSocket.isClosed() && peerReady; }
     }
 }
