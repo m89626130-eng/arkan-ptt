@@ -62,14 +62,9 @@ public class MainActivity extends Activity {
                             isOwner = info.isGroupOwner;
                             try {
                                 groupOwner = InetAddress.getByName(info.groupOwnerAddress.getHostAddress());
-                                boolean audioReady = startNetwork();
-                                if (audioReady) {
-                                    setStatus(isOwner ? "اتصال Wi-Fi Direct قائم — المضيف ينتظر طلب قناة الصوت" : "اتصال Wi-Fi Direct قائم — جارٍ إرسال طلب قناة الصوت");
-                                    runJs("setConnectionState(false)");
-                                } else {
-                                    setStatus("اتصل الهاتفان لكن قناة الصوت لم تبدأ — افصل وأعد الاتصال");
-                                    runJs("setConnectionState(false)");
-                                }
+                                runJs("setConnectionState(false)");
+                                setStatus("اتصال الهاتفين قائم — جارٍ تجهيز شبكة الصوت...");
+                                startNetworkWithRetry(0);
                             } catch (Exception e) { setStatus("تعذر تشغيل قناة الصوت"); }
                         } else {
                             stopNetwork();
@@ -228,6 +223,21 @@ public class MainActivity extends Activity {
             }
         }
         return null;
+    }
+
+    private void startNetworkWithRetry(final int attempt) {
+        if (attempt == 0) setStatus("اتصال الهاتفين قائم — جارٍ تجهيز قناة الصوت...");
+        boolean ready = startNetwork();
+        if (ready) {
+            setStatus(isOwner ? "اتصال Wi-Fi Direct قائم — المضيف ينتظر طلب قناة الصوت" : "اتصال Wi-Fi Direct قائم — جارٍ إرسال طلب قناة الصوت");
+            return;
+        }
+        if (attempt < 15) {
+            new Handler(getMainLooper()).postDelayed(() -> startNetworkWithRetry(attempt + 1), 1000);
+        } else {
+            setStatus("اتصل الهاتفان لكن شبكة الصوت لم تظهر بعد 15 محاولة. أعد تشغيل Wi-Fi في الجهازين ثم أعد الاتصال");
+            runJs("setConnectionState(false)");
+        }
     }
 
     private synchronized boolean startNetwork() {
