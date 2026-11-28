@@ -35,6 +35,8 @@ public class MainActivity extends Activity {
     private static final int PORT = 8988, SAMPLE_RATE = 16000, FRAME = 640;
     private static final byte[] JOIN = new byte[]{'J','O','I','N'};
     private static final byte[] ACK = new byte[]{'A','C','K','!'};
+    private volatile long joinSentCount = 0, joinReceivedCount = 0, ackReceivedCount = 0;
+    private volatile String p2pInterfaceName = "غير معروف";
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -246,10 +248,17 @@ public class MainActivity extends Activity {
         try {
             p2pNetwork = findP2pNetwork();
             if (p2pNetwork == null) throw new IllegalStateException("Wi-Fi Direct network route is not available");
+            LinkProperties activeLinks = connectivity.getLinkProperties(p2pNetwork);
+            p2pInterfaceName = activeLinks != null ? String.valueOf(activeLinks.getInterfaceName()) : "غير معروف";
             DatagramSocket socket = new DatagramSocket(null);
+            socket.setReuseAddress(true);
             p2pNetwork.bindSocket(socket);
             socket.bind(new InetSocketAddress(isOwner ? PORT : 0));
             audioSocket = socket;
+            joinSentCount = 0;
+            joinReceivedCount = 0;
+            ackReceivedCount = 0;
+            setStatus((isOwner ? "المضيف" : "الهاتف المنضم") + " جهّز منفذ الصوت " + socket.getLocalPort() + " عبر " + p2pInterfaceName);
             audioSocket.setSoTimeout(500);
             if (audioManager != null) {
                 audioManager.setMode(AudioManager.MODE_IN_COMMUNICATION);
@@ -271,17 +280,20 @@ public class MainActivity extends Activity {
                         audioSocket.receive(packet);
                         InetSocketAddress source = new InetSocketAddress(packet.getAddress(), packet.getPort());
                         if (packet.getLength() == ACK.length && packet.getData()[0]=='A' && packet.getData()[1]=='C' && packet.getData()[2]=='K' && packet.getData()[3]=='!') {
+                            ackReceivedCount++;
                             peerReady = true;
-                            setStatus("قناة الصوت جاهزة — الهاتف الآخر أكد الاتصال");
+                            setStatus("وصل تأكيد المضيف ACK — قناة الصوت جاهزة");
                             runJs("setConnectionState(true)");
                             continue;
                         }
                         if (isOwner) {
                             if (packet.getLength() == JOIN.length && packet.getData()[0]=='J' && packet.getData()[1]=='O' && packet.getData()[2]=='I' && packet.getData()[3]=='N') {
+                                joinReceivedCount++;
                                 if (!clients.contains(source)) clients.add(source);
                                 peerReady = true;
                                 audioSocket.send(new DatagramPacket(ACK, ACK.length, source));
-                                setStatus("قناة الصوت جاهزة — تم ربط هاتف صديق");
+                                setStatus("وصل طلب JOIN من " + source.getAddress().getHostAddress() + " — أُرسل ACK للموبايل الثاني");
+
                                 runJs("setConnectionState(true)");
                                 continue;
                             }
@@ -295,7 +307,7 @@ public class MainActivity extends Activity {
                             activePlayer.write(packet.getData(), packet.getOffset(), packet.getLength());
                     } catch (SocketTimeoutException ignored) {
                     } catch (Exception e) {
-                        if (audioSocket != null && !audioSocket.isClosed()) setStatus("حدث خطأ في استقبال الصوت");
+                        if (audioSocket != null && !audioSocket.isClosed()) setStatus("خطأ استقبال UDP: " + e.getClass().getSimpleName() + " — " + String.valueOf(e.getMessage()));
                     }
                 }
             }, "PTT-UDP-RX");
@@ -308,10 +320,14 @@ public class MainActivity extends Activity {
                     for (int attempt = 0; attempt < 40 && !peerReady && joinSocket != null && !joinSocket.isClosed(); attempt++) {
                         try {
                             joinSocket.send(new DatagramPacket(JOIN, JOIN.length, owner, PORT));
+                            joinSentCount++;
+                            if (attempt == 0 || attempt % 5 == 4) {
+                                setStatus("الهاتف الثاني يرسل طلب الصوت JOIN رقم " + joinSentCount + " إلى " + owner.getHostAddress() + ":" + PORT + " عبر " + p2pInterfaceName);
+                            }
                             Thread.sleep(1000);
                         } catch (Exception ignored) { break; }
                     }
-                    if (!peerReady) { setStatus("تعذر تأكيد قناة الصوت: لم يصل رد المضيف عبر شبكة Wi-Fi Direct. أعد البحث والاتصال"); runJs("setConnectionState(false)"); }
+                    if (!peerReady) { setStatus("لم يصل ACK بعد " + joinSentCount + " طلب JOIN. شبكة=" + p2pInterfaceName + "، عنوان المضيف=" + owner.getHostAddress() + ". افحص حالة المضيف"); runJs("setConnectionState(false)"); }
                 }, "PTT-JOIN");
                 joinThread.start();
             }
