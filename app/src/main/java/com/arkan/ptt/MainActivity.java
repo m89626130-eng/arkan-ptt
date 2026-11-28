@@ -36,7 +36,9 @@ public class MainActivity extends Activity {
     private static final byte[] JOIN = new byte[]{'J','O','I','N'};
     private static final byte[] ACK = new byte[]{'A','C','K','!'};
     private volatile long joinSentCount = 0, joinReceivedCount = 0, ackReceivedCount = 0;
+    private volatile long audioTxCount = 0, audioRxCount = 0;
     private volatile String p2pInterfaceName = "غير معروف";
+    private AudioManager.OnAudioFocusChangeListener audioFocusListener;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -212,19 +214,40 @@ public class MainActivity extends Activity {
     private void setStatus(String s) { runJs("setAppStatus('" + js(s) + "')"); }
 
     private Network findP2pNetwork() {
-        if (connectivity == null || groupOwner == null) return null;
-        // Never fall back to the phone's ordinary Wi-Fi/mobile network. PTT packets
-        // must travel over the dedicated Wi-Fi Direct P2P interface.
+        if (connectivity == null) return null;
+        Network p2pCandidate = null;
         for (Network n : connectivity.getAllNetworks()) {
             LinkProperties lp = connectivity.getLinkProperties(n);
             if (lp == null) continue;
             String iface = lp.getInterfaceName();
             if (iface == null || !iface.toLowerCase(Locale.US).contains("p2p")) continue;
-            for (RouteInfo route : lp.getRoutes()) {
-                if (route.matches(groupOwner)) return n;
+            // Prefer the P2P network whose route reaches the group owner. Some Android
+            // builds expose the P2P interface before publishing its route table.
+            if (p2pCandidate == null) p2pCandidate = n;
+            if (groupOwner != null) {
+                for (RouteInfo route : lp.getRoutes()) {
+                    if (route.matches(groupOwner)) return n;
+                }
             }
         }
-        return null;
+        // A P2P-only fallback is safe; never use ordinary Wi-Fi or mobile data.
+        return p2pCandidate;
+    }
+
+    private void configureVoiceRoute() {
+        if (audioManager == null) return;
+        try {
+            audioManager.setMode(AudioManager.MODE_IN_COMMUNICATION);
+            audioManager.setSpeakerphoneOn(true);
+            audioManager.setMicrophoneMute(false);
+            if (audioFocusListener == null) audioFocusListener = change -> {
+                if (change == AudioManager.AUDIOFOCUS_LOSS) stopTalk();
+            };
+            audioManager.requestAudioFocus(audioFocusListener, AudioManager.STREAM_VOICE_CALL,
+                AudioManager.AUDIOFOCUS_GAIN_TRANSIENT);
+        } catch (Exception e) {
+            setStatus("تعذر تهيئة مسار السماعة: " + e.getClass().getSimpleName());
+        }
     }
 
     private void startNetworkWithRetry(final int attempt) {
@@ -247,132 +270,178 @@ public class MainActivity extends Activity {
         peerReady = false;
         try {
             p2pNetwork = findP2pNetwork();
-            if (p2pNetwork == null) throw new IllegalStateException("Wi-Fi Direct network route is not available");
+            if (p2pNetwork == null) throw new IllegalStateException("Wi-Fi Direct P2P interface not available");
             LinkProperties activeLinks = connectivity.getLinkProperties(p2pNetwork);
             p2pInterfaceName = activeLinks != null ? String.valueOf(activeLinks.getInterfaceName()) : "غير معروف";
+
             DatagramSocket socket = new DatagramSocket(null);
-            socket.setReuseAddress(true);
+            // Bind the UDP socket to the Wi-Fi Direct network before binding its port.
+            // This prevents Android from routing voice packets through mobile/normal Wi-Fi.
             p2pNetwork.bindSocket(socket);
             socket.bind(new InetSocketAddress(isOwner ? PORT : 0));
+            socket.setSoTimeout(250);
             audioSocket = socket;
-            joinSentCount = 0;
-            joinReceivedCount = 0;
-            ackReceivedCount = 0;
-            setStatus((isOwner ? "المضيف" : "الهاتف المنضم") + " جهّز منفذ الصوت " + socket.getLocalPort() + " عبر " + p2pInterfaceName);
-            audioSocket.setSoTimeout(500);
-            if (audioManager != null) {
-                audioManager.setMode(AudioManager.MODE_IN_COMMUNICATION);
-                audioManager.setSpeakerphoneOn(true);
-            }
-            int out = AudioTrack.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT);
+            joinSentCount = joinReceivedCount = ackReceivedCount = 0;
+            audioTxCount = audioRxCount = 0;
+            configureVoiceRoute();
+            setStatus((isOwner ? "المضيف" : "الهاتف المنضم") + " جهّز منفذ الصوت " +
+                socket.getLocalPort() + " عبر " + p2pInterfaceName);
+
+            int out = AudioTrack.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_OUT_MONO,
+                AudioFormat.ENCODING_PCM_16BIT);
+            if (out <= 0) out = FRAME * 8;
             player = new AudioTrack.Builder()
-                .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-                .setAudioFormat(new AudioFormat.Builder().setSampleRate(SAMPLE_RATE).setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+                .setAudioAttributes(new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                .setAudioFormat(new AudioFormat.Builder().setSampleRate(SAMPLE_RATE)
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
                 .setBufferSizeInBytes(Math.max(out, FRAME * 8))
                 .setTransferMode(AudioTrack.MODE_STREAM).build();
+            if (player.getState() != AudioTrack.STATE_INITIALIZED)
+                throw new IllegalStateException("AudioTrack initialization failed");
             player.play();
 
+            final DatagramSocket receiveSocket = socket;
             receiveThread = new Thread(() -> {
                 byte[] buf = new byte[2048];
-                while (audioSocket != null && !audioSocket.isClosed()) {
+                while (!receiveSocket.isClosed()) {
                     try {
                         DatagramPacket packet = new DatagramPacket(buf, buf.length);
-                        audioSocket.receive(packet);
+                        receiveSocket.receive(packet);
                         InetSocketAddress source = new InetSocketAddress(packet.getAddress(), packet.getPort());
-                        if (packet.getLength() == ACK.length && packet.getData()[0]=='A' && packet.getData()[1]=='C' && packet.getData()[2]=='K' && packet.getData()[3]=='!') {
+                        if (packet.getLength() == ACK.length && packet.getData()[0]=='A' &&
+                            packet.getData()[1]=='C' && packet.getData()[2]=='K' && packet.getData()[3]=='!') {
                             ackReceivedCount++;
                             peerReady = true;
                             setStatus("وصل تأكيد المضيف ACK — قناة الصوت جاهزة");
                             runJs("setConnectionState(true)");
                             continue;
                         }
-                        if (isOwner) {
-                            if (packet.getLength() == JOIN.length && packet.getData()[0]=='J' && packet.getData()[1]=='O' && packet.getData()[2]=='I' && packet.getData()[3]=='N') {
+                        if (packet.getLength() == JOIN.length && packet.getData()[0]=='J' &&
+                            packet.getData()[1]=='O' && packet.getData()[2]=='I' && packet.getData()[3]=='N') {
+                            if (isOwner) {
                                 joinReceivedCount++;
                                 if (!clients.contains(source)) clients.add(source);
                                 peerReady = true;
-                                audioSocket.send(new DatagramPacket(ACK, ACK.length, source));
-                                setStatus("وصل طلب JOIN من " + source.getAddress().getHostAddress() + " — أُرسل ACK للموبايل الثاني");
-
+                                receiveSocket.send(new DatagramPacket(ACK, ACK.length, source));
+                                setStatus("استلم المضيف طلب JOIN وأرسل ACK — قناة الصوت جاهزة");
                                 runJs("setConnectionState(true)");
-                                continue;
                             }
-                            if (!clients.contains(source)) clients.add(source);
-                            for (InetSocketAddress dst : clients) {
-                                if (!dst.equals(source)) audioSocket.send(new DatagramPacket(packet.getData(), packet.getLength(), dst));
-                            }
+                            continue;
                         }
+                        // Ignore any non-audio packet until the peer has completed the handshake.
+                        if (!peerReady || packet.getLength() <= 0) continue;
+                        audioRxCount++;
                         AudioTrack activePlayer = player;
-                        if (activePlayer != null && activePlayer.getState() == AudioTrack.STATE_INITIALIZED)
-                            activePlayer.write(packet.getData(), packet.getOffset(), packet.getLength());
+                        if (activePlayer != null && activePlayer.getState() == AudioTrack.STATE_INITIALIZED) {
+                            int written = activePlayer.write(packet.getData(), packet.getOffset(),
+                                packet.getLength(), AudioTrack.WRITE_BLOCKING);
+                            if (written < 0) setStatus("خطأ تشغيل الصوت في السماعة: " + written);
+                        }
                     } catch (SocketTimeoutException ignored) {
                     } catch (Exception e) {
-                        if (audioSocket != null && !audioSocket.isClosed()) setStatus("خطأ استقبال UDP: " + e.getClass().getSimpleName() + " — " + String.valueOf(e.getMessage()));
+                        if (!receiveSocket.isClosed())
+                            setStatus("خطأ استقبال الصوت: " + e.getClass().getSimpleName() +
+                                " — " + String.valueOf(e.getMessage()));
                     }
                 }
             }, "PTT-UDP-RX");
             receiveThread.start();
 
             if (!isOwner && groupOwner != null) {
-                DatagramSocket joinSocket = audioSocket;
-                InetAddress owner = groupOwner;
                 Thread joinThread = new Thread(() -> {
-                    for (int attempt = 0; attempt < 40 && !peerReady && joinSocket != null && !joinSocket.isClosed(); attempt++) {
+                    for (int attempt = 0; attempt < 60 && !peerReady && !socket.isClosed(); attempt++) {
                         try {
-                            joinSocket.send(new DatagramPacket(JOIN, JOIN.length, owner, PORT));
+                            socket.send(new DatagramPacket(JOIN, JOIN.length, groupOwner, PORT));
                             joinSentCount++;
-                            if (attempt == 0 || attempt % 5 == 4) {
-                                setStatus("الهاتف الثاني يرسل طلب الصوت JOIN رقم " + joinSentCount + " إلى " + owner.getHostAddress() + ":" + PORT + " عبر " + p2pInterfaceName);
-                            }
+                            if (attempt == 0 || attempt % 5 == 4)
+                                setStatus("طلب الصوت JOIN رقم " + joinSentCount + " إلى المضيف " +
+                                    groupOwner.getHostAddress() + ":" + PORT + " عبر " + p2pInterfaceName);
                             Thread.sleep(1000);
-                        } catch (Exception ignored) { break; }
+                        } catch (Exception e) {
+                            if (!socket.isClosed()) setStatus("فشل إرسال طلب الصوت: " +
+                                e.getClass().getSimpleName() + " — " + String.valueOf(e.getMessage()));
+                            break;
+                        }
                     }
-                    if (!peerReady) { setStatus("لم يصل ACK بعد " + joinSentCount + " طلب JOIN. شبكة=" + p2pInterfaceName + "، عنوان المضيف=" + owner.getHostAddress() + ". افحص حالة المضيف"); runJs("setConnectionState(false)"); }
+                    if (!peerReady && !socket.isClosed()) {
+                        setStatus("لم يصل تأكيد المضيف بعد " + joinSentCount +
+                            " طلباً. واجهة الشبكة=" + p2pInterfaceName +
+                            " — عنوان المضيف=" + groupOwner.getHostAddress());
+                        runJs("setConnectionState(false)");
+                    }
                 }, "PTT-JOIN");
                 joinThread.start();
             }
             return true;
         } catch (Exception e) {
             stopNetwork();
-            setStatus("فشل تشغيل قناة الصوت: " + e.getClass().getSimpleName());
+            setStatus("فشل تشغيل قناة الصوت: " + e.getClass().getSimpleName() +
+                " — " + String.valueOf(e.getMessage()));
             return false;
         }
     }
 
     private synchronized void startTalk() {
-        if (audioSocket == null || audioSocket.isClosed()) { setStatus("قناة الصوت غير متصلة — أعد الاقتران"); return; }
+        if (audioSocket == null || audioSocket.isClosed()) {
+            setStatus("قناة الصوت غير متصلة — أعد الاقتران"); return;
+        }
         if (!peerReady) { setStatus("بانتظار تأكيد الهاتف الآخر لقناة الصوت"); return; }
         if (talking) return;
         if (!has(Manifest.permission.RECORD_AUDIO)) { ask(); return; }
         try {
-            int min = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
+            configureVoiceRoute();
+            int min = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT);
+            if (min <= 0) min = FRAME * 8;
             recorder = new AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, SAMPLE_RATE,
                 AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, Math.max(min, FRAME * 8));
-            if (recorder.getState() != AudioRecord.STATE_INITIALIZED) throw new IllegalStateException("Microphone unavailable");
+            if (recorder.getState() != AudioRecord.STATE_INITIALIZED)
+                throw new IllegalStateException("Microphone initialization failed");
             recorder.startRecording();
+            if (recorder.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING)
+                throw new IllegalStateException("Microphone did not start recording");
             talking = true;
+            final AudioRecord activeRecorder = recorder;
+            final DatagramSocket txSocket = audioSocket;
             captureThread = new Thread(() -> {
                 byte[] data = new byte[FRAME];
-                while (talking) {
-                    int n = recorder != null ? recorder.read(data, 0, data.length) : -1;
+                while (talking && !txSocket.isClosed()) {
+                    int n = activeRecorder.read(data, 0, data.length, AudioRecord.READ_BLOCKING);
                     if (n > 0) {
                         try {
                             if (isOwner) {
                                 for (InetSocketAddress dst : clients)
-                                    audioSocket.send(new DatagramPacket(data, n, dst));
+                                    txSocket.send(new DatagramPacket(data, n, dst));
                             } else if (groupOwner != null) {
-                                audioSocket.send(new DatagramPacket(data, n, groupOwner, PORT));
+                                txSocket.send(new DatagramPacket(data, n, groupOwner, PORT));
                             }
-                        } catch (Exception ignored) {}
+                            audioTxCount++;
+                        } catch (Exception e) {
+                            if (!txSocket.isClosed()) setStatus("تعذر إرسال الصوت: " +
+                                e.getClass().getSimpleName() + " — " + String.valueOf(e.getMessage()));
+                            break;
+                        }
+                    } else if (n == AudioRecord.ERROR_DEAD_OBJECT || n == AudioRecord.ERROR_INVALID_OPERATION ||
+                               n == AudioRecord.ERROR_BAD_VALUE) {
+                        setStatus("توقف تسجيل المايك (رمز " + n + ")");
+                        break;
                     }
+                }
+                if (talking) {
+                    talking = false;
+                    runOnUiThread(() -> { releaseRecorder(); setStatus("توقف المايك — أعد الضغط للتحدث"); });
                 }
             }, "PTT-AUDIO-TX");
             captureThread.start();
-            setStatus("أنت تتحدث — أرسل صوتك الآن");
+            setStatus("أنت تتحدث — المايك يعمل");
         } catch (Exception e) {
             talking = false;
             releaseRecorder();
-            setStatus("تعذر تشغيل الميكروفون — تحقق من صلاحية التسجيل");
+            setStatus("تعذر تشغيل الميكروفون: " + e.getClass().getSimpleName() +
+                " — " + String.valueOf(e.getMessage()));
         }
     }
 
@@ -397,8 +466,14 @@ public class MainActivity extends Activity {
         peerReady = false;
         p2pNetwork = null;
         if (audioManager != null) {
-            try { audioManager.setSpeakerphoneOn(false); audioManager.setMode(AudioManager.MODE_NORMAL); } catch (Exception ignored) {}
+            try {
+                audioManager.setSpeakerphoneOn(false);
+                audioManager.setMode(AudioManager.MODE_NORMAL);
+                if (audioFocusListener != null)
+                    audioManager.abandonAudioFocus(audioFocusListener);
+            } catch (Exception ignored) {}
         }
+        runJs("setConnectionState(false)");
     }
 
     @Override protected void onDestroy() { stopNetwork(); super.onDestroy(); }
