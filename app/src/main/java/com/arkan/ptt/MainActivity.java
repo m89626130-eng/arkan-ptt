@@ -87,10 +87,11 @@ public class MainActivity extends Activity {
 
     @Override public void onRequestPermissionsResult(int r, String[] p, int[] g) {
         super.onRequestPermissionsResult(r, p, g);
-        if (r == 7) {
+        if (r == 7 || r == 8) {
             boolean ok = true;
             for (int x : g) if (x != PackageManager.PERMISSION_GRANTED) ok = false;
-            if (ok) discover(); else setStatus("يلزم السماح بصلاحية الميكروفون والأجهزة القريبة");
+            if (ok) { if (r == 8) createHostGroup(); else discover(); }
+            else setStatus("يلزم السماح بصلاحية الميكروفون والأجهزة القريبة");
         }
     }
 
@@ -101,6 +102,31 @@ public class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 33 && !has(Manifest.permission.NEARBY_WIFI_DEVICES)) need.add(Manifest.permission.NEARBY_WIFI_DEVICES);
         if (Build.VERSION.SDK_INT < 33 && Build.VERSION.SDK_INT >= 23 && !has(Manifest.permission.ACCESS_FINE_LOCATION)) need.add(Manifest.permission.ACCESS_FINE_LOCATION);
         if (!need.isEmpty()) requestPermissions(need.toArray(new String[0]), 7); else discover();
+    }
+
+
+    private void host() {
+        ArrayList<String> need = new ArrayList<>();
+        if (!has(Manifest.permission.RECORD_AUDIO)) need.add(Manifest.permission.RECORD_AUDIO);
+        if (Build.VERSION.SDK_INT >= 33 && !has(Manifest.permission.NEARBY_WIFI_DEVICES)) need.add(Manifest.permission.NEARBY_WIFI_DEVICES);
+        if (Build.VERSION.SDK_INT < 33 && Build.VERSION.SDK_INT >= 23 && !has(Manifest.permission.ACCESS_FINE_LOCATION)) need.add(Manifest.permission.ACCESS_FINE_LOCATION);
+        if (!need.isEmpty()) { requestPermissions(need.toArray(new String[0]), 8); return; }
+        createHostGroup();
+    }
+
+    private void createHostGroup() {
+        if (manager == null) { setStatus("هذا الهاتف لا يدعم Wi-Fi Direct"); return; }
+        try {
+            manager.createGroup(channel, new WifiP2pManager.ActionListener() {
+                public void onSuccess() {
+                    setStatus("هذا الهاتف جاهز لاستقبال اتصال صديق — اترك التطبيق مفتوحاً");
+                    runJs("setHostMode(true)");
+                }
+                public void onFailure(int reason) {
+                    setStatus("تعذر فتح وضع استقبال الاتصال (رمز " + reason + "). افصل مجموعة Wi-Fi Direct القديمة ثم أعد المحاولة");
+                }
+            });
+        } catch (SecurityException e) { setStatus("اسمح بصلاحية الأجهزة القريبة أولاً"); }
     }
 
     private void loadPeers() {
@@ -329,6 +355,7 @@ public class MainActivity extends Activity {
 
     public class Bridge {
         @JavascriptInterface public void discover() { runOnUiThread(() -> ask()); }
+        @JavascriptInterface public void host() { runOnUiThread(() -> MainActivity.this.host()); }
         @JavascriptInterface public void connect(int i) { runOnUiThread(() -> MainActivity.this.connect(i)); }
         @JavascriptInterface public void startTalk() { runOnUiThread(() -> MainActivity.this.startTalk()); }
         @JavascriptInterface public void stopTalk() { runOnUiThread(() -> MainActivity.this.stopTalk()); }
