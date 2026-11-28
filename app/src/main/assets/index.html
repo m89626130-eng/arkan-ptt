@@ -28,7 +28,7 @@ function setPeerButton(i,label,disabled){const b=document.querySelector('[data-p
 function resetPeerButtons(){document.querySelectorAll('[data-peer-index]').forEach(b=>{b.textContent='اتصال';b.disabled=false;b.style.opacity='1'})}
 function setConnectionState(connected){document.querySelectorAll('[data-peer-index]').forEach(b=>{b.textContent=connected?'متصل':'اتصال';b.disabled=connected;b.style.opacity=connected?'.65':'1'});if(connected){speaker.textContent='لا يوجد متحدث';hint.textContent='الاتصال جاهز — اضغط باستمرار للتحدث'}}
 const p=document.getElementById('ptt'),speaker=document.getElementById('speaker'),hint=document.getElementById('hint');
-function down(e){e.preventDefault();if(!AndroidPTT.isConnected()){setAppStatus('اربط هاتفاً قريباً أولاً');return}speaker.textContent='أنت تتحدث';hint.textContent='الإرسال الصوتي نشط';AndroidPTT.startTalk()}
+function down(e){e.preventDefault();if(!AndroidPTT.isConnected()){setAppStatus('الهاتفان غير مؤكدين صوتياً بعد — انتظر اكتمال الاقتران');hint.textContent='لا تضغط للتحدث قبل ظهور قناة الصوت جاهزة';return}speaker.textContent='أنت تتحدث';hint.textContent='الإرسال الصوتي نشط';AndroidPTT.startTalk()}
 function up(){speaker.textContent='لا يوجد متحدث';hint.textContent='اضغط باستمرار ثم اترك الزر عند الانتهاء';AndroidPTT.stopTalk()}
 p.addEventListener('pointerdown',down);['pointerup','pointerleave','pointercancel'].forEach(x=>p.addEventListener(x,up));
 document.getElementById('alert').onclick=()=>{setAppStatus('نداء الطوارئ المحلي غير مرسل — لا توجد خدمة طوارئ مهيأة')};
