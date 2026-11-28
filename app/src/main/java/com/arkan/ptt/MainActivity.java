@@ -5,6 +5,7 @@ import android.app.Activity;
 import android.content.*;
 import android.content.pm.PackageManager;
 import android.media.*;
+import android.net.*;
 import android.net.wifi.p2p.*;
 import android.os.*;
 import android.webkit.*;
@@ -15,6 +16,9 @@ import java.util.concurrent.CopyOnWriteArrayList;
 public class MainActivity extends Activity {
     private WebView web;
     private WifiP2pManager manager;
+    private ConnectivityManager connectivity;
+    private Network p2pNetwork;
+    private AudioManager audioManager;
     private WifiP2pManager.Channel channel;
     private BroadcastReceiver receiver;
     private final IntentFilter filter = new IntentFilter();
@@ -39,6 +43,8 @@ public class MainActivity extends Activity {
         setContentView(web);
         web.loadUrl("file:///android_asset/index.html");
         manager = (WifiP2pManager)getSystemService(WIFI_P2P_SERVICE);
+        connectivity = (ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE);
+        audioManager = (AudioManager)getSystemService(AUDIO_SERVICE);
         channel = manager.initialize(this, getMainLooper(), null);
         filter.addAction(WifiP2pManager.WIFI_P2P_STATE_CHANGED_ACTION);
         filter.addAction(WifiP2pManager.WIFI_P2P_PEERS_CHANGED_ACTION);
@@ -131,11 +137,39 @@ public class MainActivity extends Activity {
     private void runJs(String s) { runOnUiThread(() -> { if (web != null) web.evaluateJavascript(s, null); }); }
     private void setStatus(String s) { runJs("setAppStatus('" + js(s) + "')"); }
 
+    private Network findP2pNetwork() {
+        if (connectivity == null || groupOwner == null) return null;
+        Network fallback = null;
+        for (Network n : connectivity.getAllNetworks()) {
+            LinkProperties lp = connectivity.getLinkProperties(n);
+            if (lp == null) continue;
+            boolean routeMatch = false;
+            for (RouteInfo route : lp.getRoutes()) {
+                if (route.matches(groupOwner)) { routeMatch = true; break; }
+            }
+            if (routeMatch) {
+                String iface = lp.getInterfaceName();
+                if (iface != null && iface.toLowerCase(Locale.US).contains("p2p")) return n;
+                if (fallback == null) fallback = n;
+            }
+        }
+        return fallback;
+    }
+
     private synchronized void startNetwork() {
         if (audioSocket != null && !audioSocket.isClosed()) return;
         try {
-            audioSocket = isOwner ? new DatagramSocket(PORT) : new DatagramSocket();
+            p2pNetwork = findP2pNetwork();
+            if (p2pNetwork == null) throw new IllegalStateException("Wi-Fi Direct network route is not available");
+            DatagramSocket socket = new DatagramSocket(null);
+            p2pNetwork.bindSocket(socket);
+            socket.bind(new InetSocketAddress(isOwner ? PORT : 0));
+            audioSocket = socket;
             audioSocket.setSoTimeout(500);
+            if (audioManager != null) {
+                audioManager.setMode(AudioManager.MODE_IN_COMMUNICATION);
+                audioManager.setSpeakerphoneOn(true);
+            }
             int out = AudioTrack.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT);
             player = new AudioTrack.Builder()
                 .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
@@ -177,7 +211,7 @@ public class MainActivity extends Activity {
             }
         } catch (Exception e) {
             stopNetwork();
-            setStatus("تعذر إنشاء قناة الصوت — تحقق من اتصال Wi-Fi Direct");
+            setStatus("لم يتم ربط قناة الصوت بشبكة Wi-Fi Direct. افصل الاتصال وأعد الاقتران");
         }
     }
 
@@ -235,6 +269,10 @@ public class MainActivity extends Activity {
         player = null;
         if (audioSocket != null) { audioSocket.close(); audioSocket = null; }
         clients.clear();
+        p2pNetwork = null;
+        if (audioManager != null) {
+            try { audioManager.setSpeakerphoneOn(false); audioManager.setMode(AudioManager.MODE_NORMAL); } catch (Exception ignored) {}
+        }
     }
 
     @Override protected void onDestroy() { stopNetwork(); super.onDestroy(); }
