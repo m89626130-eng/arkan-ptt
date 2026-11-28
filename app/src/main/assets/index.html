@@ -23,7 +23,10 @@ button{cursor:pointer}.action{background:#292317;color:#e5bd63;border:1px solid 
 </main><script>
 function setAppStatus(s){document.getElementById('status').textContent='● '+s}
 function renderPeers(list){const box=document.getElementById('peers');box.innerHTML='';if(!list.length){box.textContent='لم نعثر على هواتف قريبة. أعد البحث وتأكد من تشغيل Wi-Fi.';return}
-list.forEach((p,i)=>{const row=document.createElement('div');row.className='friend';const name=document.createElement('span');name.textContent=p.name+' — '+p.status;const btn=document.createElement('button');btn.className='action';btn.style.width='auto';btn.textContent='اتصال';btn.onclick=()=>AndroidPTT.connect(i);row.append(name,btn);box.appendChild(row)})}
+list.forEach((p,i)=>{const row=document.createElement('div');row.className='friend';const name=document.createElement('span');name.textContent=p.name+' — '+p.status;const btn=document.createElement('button');btn.className='action';btn.style.width='auto';btn.dataset.peerIndex=i;btn.textContent='اتصال';btn.onclick=()=>AndroidPTT.connect(i);row.append(name,btn);box.appendChild(row)})}
+function setPeerButton(i,label,disabled){const b=document.querySelector('[data-peer-index="'+i+'"]');if(b){b.textContent=label;b.disabled=disabled;b.style.opacity=disabled?'.65':'1'}}
+function resetPeerButtons(){document.querySelectorAll('[data-peer-index]').forEach(b=>{b.textContent='اتصال';b.disabled=false;b.style.opacity='1'})}
+function setConnectionState(connected){document.querySelectorAll('[data-peer-index]').forEach(b=>{b.textContent=connected?'متصل':'اتصال';b.disabled=connected;b.style.opacity=connected?'.65':'1'});if(connected){speaker.textContent='لا يوجد متحدث';hint.textContent='الاتصال جاهز — اضغط باستمرار للتحدث'}}
 const p=document.getElementById('ptt'),speaker=document.getElementById('speaker'),hint=document.getElementById('hint');
 function down(e){e.preventDefault();if(!AndroidPTT.isConnected()){setAppStatus('اربط هاتفاً قريباً أولاً');return}speaker.textContent='أنت تتحدث';hint.textContent='الإرسال الصوتي نشط';AndroidPTT.startTalk()}
 function up(){speaker.textContent='لا يوجد متحدث';hint.textContent='اضغط باستمرار ثم اترك الزر عند الانتهاء';AndroidPTT.stopTalk()}
