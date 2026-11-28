@@ -62,10 +62,12 @@ public class MainActivity extends Activity {
                                 groupOwner = InetAddress.getByName(info.groupOwnerAddress.getHostAddress());
                                 startNetwork();
                                 setStatus("تم الاتصال المباشر — قناة الصوت جاهزة");
+                                runJs("setConnectionState(true)");
                             } catch (Exception e) { setStatus("تعذر تشغيل قناة الصوت"); }
                         } else {
                             stopNetwork();
                             setStatus("غير متصل");
+                            runJs("setConnectionState(false)");
                         }
                     });
                 }
@@ -110,15 +112,30 @@ public class MainActivity extends Activity {
     }
 
     private void connect(int index) {
-        if (index < 0 || index >= peers.size()) return;
+        if (index < 0 || index >= peers.size()) {
+            setStatus("لم يعد الهاتف في قائمة الأجهزة القريبة. أعد البحث");
+            runJs("resetPeerButtons()");
+            return;
+        }
         WifiP2pConfig cfg = new WifiP2pConfig();
         cfg.deviceAddress = peers.get(index).deviceAddress;
+        runJs("setPeerButton(" + index + ",'جارٍ إرسال طلب الاتصال…',true)");
+        setStatus("جارٍ طلب الاتصال بالهاتف المحدد…");
         try {
             manager.connect(channel, cfg, new WifiP2pManager.ActionListener() {
-                public void onSuccess() { setStatus("تم إرسال طلب الاقتران… وافق على الهاتف الآخر إذا طُلب"); }
-                public void onFailure(int reason) { setStatus("تعذر الاقتران. أعد البحث وحاول مجدداً"); }
+                public void onSuccess() {
+                    setStatus("تم إرسال طلب الاتصال — انتظر قبول الهاتف الآخر");
+                    runJs("setPeerButton(" + index + ",'بانتظار القبول…',true)");
+                }
+                public void onFailure(int reason) {
+                    setStatus("فشل طلب الاتصال (رمز " + reason + ") — أعد المحاولة");
+                    runJs("setPeerButton(" + index + ",'إعادة الاتصال',false)");
+                }
             });
-        } catch (SecurityException e) { setStatus("الصلاحيات غير مكتملة"); }
+        } catch (SecurityException e) {
+            setStatus("الصلاحيات غير مكتملة — اسمح للأجهزة القريبة");
+            runJs("setPeerButton(" + index + ",'إعادة الاتصال',false)");
+        }
     }
 
     private void sendPeers() {
