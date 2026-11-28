@@ -24,6 +24,7 @@ public class MainActivity extends Activity {
     private final IntentFilter filter = new IntentFilter();
     private final ArrayList<WifiP2pDevice> peers = new ArrayList<>();
     private volatile boolean talking = false;
+    private volatile boolean peerReady = false;
     private volatile DatagramSocket audioSocket;
     private Thread captureThread, receiveThread;
     private AudioRecord recorder;
@@ -33,6 +34,7 @@ public class MainActivity extends Activity {
     private final CopyOnWriteArrayList<InetSocketAddress> clients = new CopyOnWriteArrayList<>();
     private static final int PORT = 8988, SAMPLE_RATE = 16000, FRAME = 640;
     private static final byte[] JOIN = new byte[]{'J','O','I','N'};
+    private static final byte[] ACK = new byte[]{'A','C','K','!'};
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -60,9 +62,14 @@ public class MainActivity extends Activity {
                             isOwner = info.isGroupOwner;
                             try {
                                 groupOwner = InetAddress.getByName(info.groupOwnerAddress.getHostAddress());
-                                startNetwork();
-                                setStatus("تم الاتصال المباشر — قناة الصوت جاهزة");
-                                runJs("setConnectionState(true)");
+                                boolean audioReady = startNetwork();
+                                if (audioReady) {
+                                    setStatus(isOwner ? "اتصال Wi-Fi Direct قائم — بانتظار الهاتف الآخر" : "اتصال Wi-Fi Direct قائم — جارٍ تأكيد قناة الصوت");
+                                    runJs("setConnectionState(true)");
+                                } else {
+                                    setStatus("اتصل الهاتفان لكن قناة الصوت لم تبدأ — افصل وأعد الاتصال");
+                                    runJs("setConnectionState(false)");
+                                }
                             } catch (Exception e) { setStatus("تعذر تشغيل قناة الصوت"); }
                         } else {
                             stopNetwork();
@@ -173,8 +180,9 @@ public class MainActivity extends Activity {
         return fallback;
     }
 
-    private synchronized void startNetwork() {
-        if (audioSocket != null && !audioSocket.isClosed()) return;
+    private synchronized boolean startNetwork() {
+        if (audioSocket != null && !audioSocket.isClosed()) return true;
+        peerReady = isOwner;
         try {
             p2pNetwork = findP2pNetwork();
             if (p2pNetwork == null) throw new IllegalStateException("Wi-Fi Direct network route is not available");
@@ -202,9 +210,17 @@ public class MainActivity extends Activity {
                         DatagramPacket packet = new DatagramPacket(buf, buf.length);
                         audioSocket.receive(packet);
                         InetSocketAddress source = new InetSocketAddress(packet.getAddress(), packet.getPort());
+                        if (packet.getLength() == ACK.length && packet.getData()[0]=='A' && packet.getData()[1]=='C' && packet.getData()[2]=='K' && packet.getData()[3]=='!') {
+                            peerReady = true;
+                            setStatus("قناة الصوت جاهزة — الهاتف الآخر أكد الاتصال");
+                            continue;
+                        }
                         if (isOwner) {
                             if (packet.getLength() == JOIN.length && packet.getData()[0]=='J' && packet.getData()[1]=='O' && packet.getData()[2]=='I' && packet.getData()[3]=='N') {
                                 if (!clients.contains(source)) clients.add(source);
+                                peerReady = true;
+                                audioSocket.send(new DatagramPacket(ACK, ACK.length, source));
+                                setStatus("قناة الصوت جاهزة — تم ربط هاتف صديق");
                                 continue;
                             }
                             if (!clients.contains(source)) clients.add(source);
@@ -224,16 +240,30 @@ public class MainActivity extends Activity {
             receiveThread.start();
 
             if (!isOwner && groupOwner != null) {
-                audioSocket.send(new DatagramPacket(JOIN, JOIN.length, groupOwner, PORT));
+                DatagramSocket joinSocket = audioSocket;
+                InetAddress owner = groupOwner;
+                Thread joinThread = new Thread(() -> {
+                    for (int attempt = 0; attempt < 10 && !peerReady && joinSocket != null && !joinSocket.isClosed(); attempt++) {
+                        try {
+                            joinSocket.send(new DatagramPacket(JOIN, JOIN.length, owner, PORT));
+                            Thread.sleep(700);
+                        } catch (Exception ignored) { break; }
+                    }
+                    if (!peerReady) setStatus("لم يصل تأكيد قناة الصوت من الهاتف الآخر — أعد الاقتران");
+                }, "PTT-JOIN");
+                joinThread.start();
             }
+            return true;
         } catch (Exception e) {
             stopNetwork();
-            setStatus("لم يتم ربط قناة الصوت بشبكة Wi-Fi Direct. افصل الاتصال وأعد الاقتران");
+            setStatus("فشل تشغيل قناة الصوت: " + e.getClass().getSimpleName());
+            return false;
         }
     }
 
     private synchronized void startTalk() {
-        if (audioSocket == null || audioSocket.isClosed()) { setStatus("اربط هاتفاً أولاً"); return; }
+        if (audioSocket == null || audioSocket.isClosed()) { setStatus("قناة الصوت غير متصلة — أعد الاقتران"); return; }
+        if (!peerReady) { setStatus("بانتظار تأكيد الهاتف الآخر لقناة الصوت"); return; }
         if (talking) return;
         if (!has(Manifest.permission.RECORD_AUDIO)) { ask(); return; }
         try {
@@ -286,6 +316,7 @@ public class MainActivity extends Activity {
         player = null;
         if (audioSocket != null) { audioSocket.close(); audioSocket = null; }
         clients.clear();
+        peerReady = false;
         p2pNetwork = null;
         if (audioManager != null) {
             try { audioManager.setSpeakerphoneOn(false); audioManager.setMode(AudioManager.MODE_NORMAL); } catch (Exception ignored) {}
